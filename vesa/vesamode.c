@@ -26,8 +26,9 @@ void WaitEnter()
 #define RT_PRINT_HELP 0
 #define RT_PRINT_LIST 1
 #define RT_INSER_MODES 2
+#define RT_DUMP_LIST 3
 
-void print_list()
+void print_list(FILE *out)
 {
 	AllocConsole();
 	FBHDA_t *hda = FBHDA_setup();
@@ -40,25 +41,52 @@ void print_list()
 			FBHDA_mode_t mode;
 			mode.cb = sizeof(FBHDA_mode_t);
 			
-			printf("Looping modes:\n");
+			fprintf(out, "VESA modes:\r\n");
 			
 			while(FBHDA_mode_query(mode_index, &mode))
 			{
-				printf("mode %d: %d x %d x %d\n", mode_index, mode.width, mode.height, mode.bpp);
+				fprintf(out, "mode %d: %d x %d x %d @ ", mode_index, mode.width, mode.height, mode.bpp);
+				if(hda->flags & FB_SUPPORT_CLOCK)
+				{
+					int rid;
+					for(rid = 0; rid < FBHDA_MODE_MAX_REFRESH; rid++)
+					{
+						if(mode.refresh[rid] == 0)	break;
+						if(rid > 0) fprintf(out, ", ");
+						fprintf(out, "%d", mode.refresh[rid]);
+					}
+					
+					if(rid == 0)
+					{
+						fprintf(out, "adapter defaults only\r\n");
+					}
+					else
+					{
+						printf("\r\n");
+					}
+				}
+				else
+				{
+					fprintf(out, "adapter defaults\r\n");
+				}
+				
 				mode_index++;
 			}
 		}
 		else
 		{
-			printf("This works only for VESA driver!\n");
+			fprintf(out, "This works only for VESA driver!\r\n");
 		}
 	}
 	else
 	{
-		printf("Cannot connect to driver!\n");
+		fprintf(out, "Cannot connect to driver!\n");
 	}
 
-	WaitEnter();
+	if(out == stdout)
+	{
+		WaitEnter();
+	}
 }
 
 #define DISPLAY_BASE_KEY "System\\CurrentControlSet\\Services\\Class\\Display"
@@ -232,7 +260,7 @@ void insert_modes(BOOL allow_15bpp, BOOL allow_24bpp)
 								insert = TRUE;
 							break;
 						case 15:
-							if(allow_24bpp)
+							if(allow_15bpp)
 								insert = TRUE;
 							break;
 						case 8:
@@ -285,11 +313,27 @@ int main(int argc, char **argv)
 	BOOL bpp15 = FALSE;
 	BOOL bpp24 = FALSE;
 	int i;
+	const char *outfile = NULL;
+	
 	for(i = 1; i < argc; i++)
 	{
 		if(stricmp(argv[i], "/list") == 0)
 		{
 			rt = RT_PRINT_LIST;
+		}
+		
+		if(stricmp(argv[i], "/dump") == 0)
+		{
+			if(i+1 < argc)
+			{
+				outfile = argv[i+1];
+				i++;
+				rt = RT_DUMP_LIST;
+			}
+			else
+			{
+				rt = RT_PRINT_LIST;
+			}
 		}
 
 		if(stricmp(argv[i], "/insert") == 0)
@@ -313,17 +357,34 @@ int main(int argc, char **argv)
 		case RT_PRINT_HELP:
 			MessageBoxA(NULL,
 				"Print modes:\nvesamode /list\n\n"
+				"Save/dump modes:\nvesamode /dump <file.txt>\n\n"
 				"Update modes from VESA BIOS:\nvesamode /insert [/15] [/24]\n"
 				"  /15: insert 15 bpp modes\n"
 				"  /24: insert 24 bpp modes\n",
 				"Usage", MB_ICONINFORMATION);
 			break;
 		case RT_PRINT_LIST:
-			print_list();
+			print_list(stdout);
 			break;
 		case RT_INSER_MODES:
 			insert_modes(bpp15, bpp24);
 			break;
+		case RT_DUMP_LIST:
+		{
+			FILE *f = fopen(outfile, "wb");
+			if(f != NULL)
+			{
+				print_list(f);
+				fclose(f);
+			}
+			else
+			{
+				char msg[64+MAX_PATH];
+				sprintf("Cannot open %s for write!", outfile);
+				MessageBoxA(NULL, msg, "Can't open file", MB_ICONERROR);
+			}
+			break;
+		}
 	}
 	
 	return EXIT_SUCCESS;
